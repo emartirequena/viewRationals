@@ -1,11 +1,9 @@
-from numba import int32, njit
+from numba import int32
 from numba.typed import List
-from numba.types import ListType
+import numpy as np
 
-from copy import copy
 from madcad import rendering
 from PyQt5 import QtCore, QtWidgets
-from gc import collect
 
 from utils import getPeriod
 import viewUtils as vu
@@ -83,7 +81,13 @@ class Label(QtWidgets.QWidget):
         return super().mousePressEvent(a0)
 
 
-class ScreenView(rendering.View):
+class ScreenView(rendering.QView3D):
+    mainWindow: QtWidgets.QMainWindow
+    scene: rendering.Scene
+    projection: rendering.Perspective | rendering.Orthographic | None=None
+    navigation: rendering.Turntable | rendering.Orbit | None=None
+    parent: QtWidgets.QWidget | None=None
+
     def __init__(
             self, 
             mainWindow: QtWidgets.QMainWindow, 
@@ -97,20 +101,29 @@ class ScreenView(rendering.View):
         self.label = None
 
     def mouseClick(self, evt: rendering.QMouseEvent):
-        obj = self.itemat(QtCore.QPoint(evt.x(), evt.y()))
-        if obj:
-            center = self.scene.item(obj).box.center
+        hit = self.displayat(QtCore.QPoint(evt.x(), evt.y()))
+        if hit:
+            obj, _ = hit
+            center = obj.box.center
             t = self.mainWindow.timeWidget.value()
             spacetime = self.mainWindow.spacetime
             if spacetime:
                 if self.mainWindow.dim == 2:
+                    x = -center.x
+                    y = -center.z
+                    z = 0.0
+                elif self.mainWindow.dim == 1:
                     x = center.x
-                    y = center.z
+                    y = 0.0
                     z = 0.0
                 else:
-                    x = center.x
-                    y = center.y
-                    z = center.z
+                    x = -center.x
+                    y =  center.y
+                    z = -center.z
+                x = np.floor(x*10) / 10.
+                y = np.floor(y*10) / 10.
+                z = np.floor(z*10) / 10.
+                print(f'Cell coordinates after flooring: x={x}, y={y}, z={z}')
                 cell = vu.spacetime_cuda_getCell(spacetime, t, x, y, z, self.mainWindow._check_accumulate())
                 if not cell:
                     return False

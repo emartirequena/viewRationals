@@ -261,7 +261,7 @@ def _create_video(args):
 
 def _error_callback(val):
     print(f'ERROR: {str(val)}')
-    print(traceback.print_exc())
+    print(traceback.print_exc(limit=10))
 
 @timing
 def _saveImages(args):

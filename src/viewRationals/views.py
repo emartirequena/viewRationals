@@ -1,7 +1,7 @@
 from copy import deepcopy
 
 from PyQt5 import QtWidgets
-from madcad import rendering
+from madcad import rendering, settings, vec3, fvec3
 import numpy as np
 import math
 from PIL import Image, ImageDraw
@@ -11,9 +11,16 @@ from renderView import RenderView
 from timing import timing
 
 
+def _normalize_background_color():
+    background = settings.display['background_color']
+    if not hasattr(background, 'x'):
+        settings.display['background_color'] = vec3(*background)
+
+
 class ViewRender:
     def __init__(self, type: str) -> None:
         self.type = type
+        _normalize_background_color()
         self.render_scene = rendering.Scene(options=None)
         self.render_view = RenderView(self.render_scene, share=False)
 
@@ -28,13 +35,18 @@ class ViewRender:
         self.render_view.set_navigation(navigation)
 
     def render(self, resx, resy, objs):
-        self.render_scene.sync(objs)
+        self.render_scene.update(objs)
         if self.type in ['3DVIEW', '3DLEFT', '3DTOP', '3DFRONT']:
             self.render_view.resize((resx // 2, resy // 2))
         else:
             self.render_view.resize((resx, resy))
         img = self.render_view.render()
-        return img
+        # render_view uses enable_alpha, so pixels not covered by geometry have alpha 0
+        bg_color = settings.display['background_color']
+        background = Image.new('RGBA', img.size, (*(round(c * 255) for c in bg_color), 255))
+        background.alpha_composite(img)
+        del img
+        return background
     
     def rotate3DVideo(self, dx):
         if self.type in ['3D', '3DVIEW']:
@@ -57,85 +69,91 @@ class ViewRender:
 class View(QtWidgets.QWidget):
     def __init__(self, type: str, mainWindow, parent=None) -> None:
         super().__init__()
+        _normalize_background_color()
         self.type = type
         self.active = False
         self.render_scene = None
         self.render_view = None
         self.scene = rendering.Scene(options=None)
-        self.view = ScreenView(mainWindow, self.scene, parent=parent)
+        self.scr_view:ScreenView = ScreenView(mainWindow, self.scene, parent=parent)
         self.set_projection()
         self.set_navigation()
         self.layout = QtWidgets.QHBoxLayout()
         self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.addWidget(self.view)
+        self.layout.addWidget(self.scr_view)
         self.setLayout(self.layout)
         self.setContentsMargins(0, 0, 0, 0)
 
     def set_projection(self):
         if self.type in ['3D', '3DVIEW']:
-            self.view.projection = rendering.Perspective(fov=np.deg2rad(30))
+            self.scr_view.projection = rendering.Perspective(fov=np.deg2rad(30))
         else:
-            self.view.projection = rendering.Orthographic()
+            self.scr_view.projection = rendering.Orthographic()
 
     def set_navigation(self):
         if 'LEFT' in self.type:
-            self.view.navigation = rendering.Turntable(yaw=np.deg2rad(90), pitch=0)
+            self.scr_view.navigation = rendering.Turntable(yaw=np.deg2rad(90), pitch=0)
         elif 'TOP' in self.type:
-            self.view.navigation = rendering.Turntable(yaw=0, pitch=np.deg2rad(90))
+            self.scr_view.navigation = rendering.Turntable(yaw=0, pitch=np.deg2rad(90))
         else:
-            self.view.navigation = rendering.Turntable(yaw=0, pitch=0)
+            self.scr_view.navigation = rendering.Turntable(yaw=0, pitch=0)
+
+    def adjust_view(self):
+        box = self.scr_view.scene.root.box
+        if box.isempty():
+            return
+        self.scr_view.navigation.center(box.center)
+        self.scr_view.adjust(box)
 
     def set_active(self, active: bool):
         self.active = active
 
     def load_objs(self, objs):
-        self.scene.sync(objs)
-        self.view.render()
-        self.view.show()
+        self.scene.update(objs)
+        self.scene.prepare()
+        self.scr_view.update()
+        self.scr_view.show()
+        self.scr_view.repaint()
 
     def initialize(self, objs):
         self.load_objs(objs)
-        self.view.center()
-        self.view.adjust()
-        self.view.update()
+        self.adjust_view()
+        self.scr_view.update()
         self.update()
 
     def reinit(self, objs):
         self.load_objs(objs)
         if self.type not in ['3D', '3DVIEW']:
-            self.view.center()
-            self.view.adjust()
-        self.view.update()
+            self.adjust_view()
+        self.scr_view.update()
         self.update()
 
     def reset(self, objs):
         self.load_objs(objs)
-        self.view.update()
+        self.scr_view.update()
         self.update()
 
     def center(self):
         self.set_projection()
         self.set_navigation()
-        self.view.center()
-        self.view.adjust()
-        self.view.update()
+        self.adjust_view()
+        self.scr_view.update()
         self.update()
 
     def clear(self):
         self.set_projection()
         self.set_navigation()
-        self.view.scene.displays.clear()
-        self.view.scene.sync({})
-        self.view.center()
-        self.view.adjust()
-        self.view.update()
+        self.scr_view.scene.update({})
+        self.scr_view.scene.prepare()
+        self.adjust_view()
+        self.scr_view.update()
         self.update()
 
     def switch_display_id(self, id, state=None):
-        if len(self.view.scene.item([0])) == 1:
-            disp = self.view.scene.item([0])[0].displays[id]
+        if len(self.scr_view.scene.item([0])) == 1:
+            disp = self.scr_view.scene.item([0])[0].displays[id]
         else:
-            disp = self.view.scene.item([0])[id]
+            disp = self.scr_view.scene.item([0])[id]
         if type(disp).__name__ in ('SolidDisplay', 'WebDisplay'):
             if self.type == '2D':
                 disp.vertices.selectsub(1)
@@ -144,18 +162,19 @@ class View(QtWidgets.QWidget):
             disp.selected = state if state is not None else not any(disp.vertices.flags & 0x1)
         else:
             disp.selected = state if state is not None else not disp.selected
-        self.view.update()
+        self.scr_view.update()
 
     @timing
     def render(self, resx, resy, objs):
         if not self.render_view:
             self.render_scene = rendering.Scene(options=None)
             self.render_view = RenderView(self.render_scene)
-        projection = deepcopy(self.view.projection)
-        navigation = deepcopy(self.view.navigation)
+        projection = deepcopy(self.scr_view.projection)
+        navigation = deepcopy(self.scr_view.navigation)
         self.render_view.projection = projection
         self.render_view.navigation = navigation
-        self.render_scene.sync(objs)
+        self.render_scene.update(objs)
+        self.render_scene.prepare()
 
         if self.type in ['3DVIEW', '3DLEFT', '3DTOP', '3DFRONT']:
             self.render_view.resize((resx // 2, resy // 2))
@@ -168,24 +187,22 @@ class View(QtWidgets.QWidget):
     
     def rotate3DView(self, dx):
         if self.type in ['3D', '3DVIEW']:
-            self.view.navigation.yaw += dx*math.pi
-            self.view.update()
+            self.scr_view.navigation.yaw += dx*math.pi
+            self.scr_view.update()
             self.update()
 
     def rotate3DVideo(self, dx):
         if self.type in ['3D', '3DVIEW']:
-            self.view.navigation.yaw += dx*math.pi
+            self.scr_view.navigation.yaw += dx*math.pi
 
     def moveTo(self, x, y=0., z=0.):
-        if self.view and self.view.navigation:
-            self.view.navigation.center.x = x
+        if self.scr_view and self.scr_view.navigation:
             if self.type != '2D':
-                self.view.navigation.center.y = y
-                self.view.navigation.center.z = z
+                center = fvec3(x, y, z)
             else:
-                self.view.navigation.center.z = y
-                self.view.navigation.center.y = z
-            self.view.update()
+                center = fvec3(x, z, y)
+            self.scr_view.navigation.center(center)
+            self.scr_view.update()
             self.update()
 
 
@@ -227,11 +244,11 @@ class Views(QtWidgets.QWidget):
             self.setLayout(self.main_layout)
 
         if mode == '3D':
-            self.navigation = deepcopy(self.views['3DVIEW'].view.navigation)
-            self.projection = deepcopy(self.views['3DVIEW'].view.projection)
+            self.navigation = deepcopy(self.views['3DVIEW'].scr_view.navigation)
+            self.projection = deepcopy(self.views['3DVIEW'].scr_view.projection)
         elif mode == '3DSPLIT':
-            self.navigation = deepcopy(self.views['3D'].view.navigation)
-            self.projection = deepcopy(self.views['3D'].view.projection)
+            self.navigation = deepcopy(self.views['3D'].scr_view.navigation)
+            self.projection = deepcopy(self.views['3D'].scr_view.projection)
         else:
             self.navigation = None
 
@@ -249,8 +266,8 @@ class Views(QtWidgets.QWidget):
         elif mode == '3D':
             self.views['3D'] = View('3D', self.mainWindow, parent=self.parent)
             if self.navigation:
-                self.views['3D'].view.navigation = self.navigation
-                self.views['3D'].view.projection = self.projection
+                self.views['3D'].scr_view.navigation = self.navigation
+                self.views['3D'].scr_view.projection = self.projection
             self.views['3D'].set_active(True)
             self.main_layout.addWidget(self.views['3D'])
             self.mode_3d = '3D'
@@ -260,8 +277,8 @@ class Views(QtWidgets.QWidget):
                 self.views[name] = View(name, self.mainWindow, parent=self.parent)
                 self.views[name].set_active(True)
                 if self.navigation and name == '3DVIEW':
-                    self.views['3DVIEW'].view.navigation = self.navigation
-                    self.views['3DVIEW'].view.projection = self.projection
+                    self.views['3DVIEW'].scr_view.navigation = self.navigation
+                    self.views['3DVIEW'].scr_view.projection = self.projection
             self.up_layout = QtWidgets.QHBoxLayout()
             self.down_layout = QtWidgets.QHBoxLayout()
             self.up_layout.addWidget(self.views['3DTOP'])

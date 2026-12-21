@@ -22,7 +22,7 @@ from config import config
 from color import ColorLine, _convert_color
 from histogram import Histogram
 from saveImages import _saveImages, _create_video
-from transformWidget4 import TransformWidget
+from transformWidget import TransformWidget
 import viewUtils as vu
 
 
@@ -318,8 +318,8 @@ class MainWindow(QtWidgets.QMainWindow):
             num_frames = 6
 
         manager = Manager()
-        projection = self.views.views[self.views.mode].view.projection
-        navigation = self.views.views[self.views.mode].view.navigation
+        projection = self.views.views[self.views.mode].scr_view.projection
+        navigation = self.views.views[self.views.mode].scr_view.navigation
         shr_projection = manager.Value(type(projection), projection)
         shr_navigation = manager.Value(type(navigation), navigation)
         self.num_video_frames = 0
@@ -414,8 +414,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.draw_objects()
             self.views.update()
 
-    def select_cell(self, cell):
-        print(f'Selecting cell {cell.x} {cell.y} {cell.z} at time {self.time.value()}')
+    def select_cell(self, cell:vu.Cell_CUDA):
+        print(f'Selecting cell {cell.x} {cell.y} {cell.z}, count: {cell.count} at time {self.time.value()}')
         self.selected_rationals = vu.cell_cuda_get_rationals(cell)
         print(f'Selected rationals: {len(self.selected_rationals)}')
         self.view_selected_rationals = True
@@ -436,7 +436,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.selected_time = None
 
     def _select_time_changed(self):
-        if not self.selected_center:
+        if self.selected_center is None:
             return
         if self.selected_time == 0:
             self.selected_time = 1
@@ -499,7 +499,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def print_selection(self):
         selected_cells, selected_paths = self.get_selected_paths()
         if self._check_accumulate():
-            max = self.spacetime.countPaths(int(self.time.value()), True)
+            max = vu.spacetime_cuda_countPaths(self.spacetime, int(self.time.value()), True)
         else:
             max = int(self.number.value() + 1)
         if selected_cells == 0:
@@ -508,7 +508,6 @@ class MainWindow(QtWidgets.QMainWindow):
         percent = 100.0 * float(selected_paths) / float(max)
         text = f'Selected cells: {selected_cells}, num paths: {selected_paths} / {max}, percent: {percent:.2f}%'
         self.setStatus(text)
-        
     
     def is_selected(self, count):
         if count in self.selected:
@@ -571,7 +570,11 @@ class MainWindow(QtWidgets.QMainWindow):
             result = collect()
         
         time2 = time()
-        self.setStatus(f'Rationals set for number {n:,.0f} computed in {time2-time1:,.2f} secs')
+        etime = time2 - time1
+        eseconds = int(etime) % 60
+        emiliseconds = int((etime - int(etime)) * 1000)
+        eminutes = int(etime) // 60
+        self.setStatus(f'Rationals set for number {n:,.0f} computed in {eminutes:02d}:{eseconds:02d}.{emiliseconds:03d} secs')
 
         app.restoreOverrideCursor()
 
@@ -960,4 +963,7 @@ if __name__=="__main__":
     settings.load(settings_file)
     mw = MainWindow()
     mw.show()
+    if getattr(sys, 'frozen', False):
+        import pyi_splash
+        pyi_splash.close()
     sys.exit(app.exec())
