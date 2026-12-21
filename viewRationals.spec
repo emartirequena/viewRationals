@@ -13,15 +13,15 @@ a = Analysis(
 		('.\\src\\viewRationals\\settings.txt', '.'),
 		('.\\src\\viewRationals\\config.json', '.'),
 		('.\\src\\viewRationals\\NotoMono-Regular.ttf', '.'),
-		('C:\\Python310\\Lib\\site-packages\\madcad\\shaders\\*.*', '.\\madcad\\shaders'),
-		('C:\\Python310\\Lib\\site-packages\\madcad\\textures\\*.*', '.\\madcad\\textures'),
-		('C:\\Python310\\Lib\\site-packages\\freetype\*.*', '.\\freetype'),
+		('C:\\Users\\emart\\AppData\\Local\\Python\\pythoncore-3.14-64\\Lib\\site-packages\\madcad\\shaders\\*.*', '.\\madcad\\shaders'),
+		('C:\\Users\\emart\\AppData\\Local\\Python\\pythoncore-3.14-64\\Lib\\site-packages\\madcad\\textures\\*.*', '.\\madcad\\textures'),
+		('C:\\Users\\emart\\AppData\\Local\\Python\\pythoncore-3.14-64\\Lib\\site-packages\\freetype\\*.*', '.\\freetype'),
 	],
-    hiddenimports=['madcad', 'glcontext', 'PyQt5', 'sip', 'numba'],
+    hiddenimports=['madcad', 'madcad.rendering', 'madcad.qt', 'madcad.qt.PyQt5', 'glcontext', 'PyQt5', 'sip', 'numba'],
     hookspath=['.'],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['PyQt6'],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
@@ -29,9 +29,17 @@ a = Analysis(
 )
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
+splash = Splash(
+    'icons/splash.jpg',
+    binaries=a.binaries,
+    datas=a.datas,
+)
+
 exe = EXE(
     pyz,
     a.scripts,
+    splash,
+    splash.binaries,
     a.binaries,
     a.zipfiles,
     a.datas,
@@ -57,6 +65,7 @@ coll = COLLECT(
     a.binaries,
     a.zipfiles,
     a.datas,
+    splash.binaries,
     strip=False,
     upx=True,
     upx_exclude=[],

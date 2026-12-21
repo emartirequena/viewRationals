@@ -73,10 +73,10 @@ def getTypes(period: int, number: int, dim: int, n:int, mx:int, my:int, mz:int) 
     return types, spc, num_inputs, num_outputs
 
 if __name__ == "__main__":
-    period = 6
-    number = 13
+    period = 10
+    number = 123
     dim = 2
-    n = 8
+    n = 4
     mx = 2
     my = 2
     mz = 0
@@ -91,8 +91,8 @@ if __name__ == "__main__":
     for t in types:
         total += t.count
 
-    fp = open(f"../types/Types_{dim}D_{n}_{mx}_{my}_{mz}.txt", "w")
-    fp.write(f"Types for {dim}D, n={n}, mx={mx}, my={my}, mz={mz}\n")
+    fp = open(f"../types/Types_{dim}D_{period:02d}_{number}_{n}_{mx}_{my}_{mz}.txt", "w")
+    fp.write(f"Types for {dim}D, period={period}, number={number}, n={n}, mx={mx}, my={my}, mz={mz}\n")
     fp.write(f"Number of inputs: {num_inputs}, outputs: {num_outputs}\n")
     fp.write(f"Total number of forms: {num_inputs*num_outputs}\n")
     fp.write(f"Total number of types: {len(types)}\n")

@@ -1,9 +1,10 @@
 from PyQt5 import QtWidgets, QtCore
-from ui.transformWidgetUI import Ui_TransformWidget
-# from transform_numba import Transform, get_input_plugin_as_string, get_output_plugin_as_string, set_transform_velocity_from_params
+from ui.transformWidget4UI import Ui_TransformWidget
 import viewUtils as vu
 from timing import timing
 import utils
+
+MAX_PLUGINS = 4096
 
 class TransformWidget(QtWidgets.QDialog):
     """
@@ -13,7 +14,7 @@ class TransformWidget(QtWidgets.QDialog):
     set the transformation.
     """
 
-    def __init__(self, spacetime, dim: int, parent=None) -> None:
+    def __init__(self, spacetime: vu.SpaceTime_CUDA, dim: int, parent=None) -> None:
         """
         Initialize the TransformWidget.
         :param spacetime: The spacetime object to apply the transformation to.
@@ -23,22 +24,25 @@ class TransformWidget(QtWidgets.QDialog):
         super().__init__(parent)
         self.ui = Ui_TransformWidget()
         self.ui.setupUi(self)
-        self.spacetime = spacetime
+        self.spacetime: vu.SpaceTime_CUDA = spacetime
         self.dim = dim
         self.ui.activate.stateChanged.connect(self.activate)
         self.ui.vx.setEnabled(False)
         self.ui.vy.setEnabled(False)
         self.ui.vz.setEnabled(False)
+        self.ui.input_plugin.setEnabled(False)
+        self.ui.set_plugins.setEnabled(False)
         self.plugins_loaded = False
         if  vu.spacetime_cuda_is_tr_active(self.spacetime):
             self.ui.activate.setChecked(True)
-            if dim > 0:
-                self.ui.vx.setEnabled(True)
-            if dim > 1:
+            self.ui.vx.setEnabled(True)
+            if dim > 1: 
                 self.ui.vy.setEnabled(True)
-            if dim > 2:
+            if dim > 2: 
                 self.ui.vz.setEnabled(True)
-            tr_dim, _, _, _, _, active = vu.spacetime_cuda_get_tr_params(self.spacetime)
+            tr_dim, _, _, _, _, _= vu.spacetime_cuda_get_tr_params(self.spacetime)
+            self.ui.input_plugin.setEnabled(True)
+            self.ui.set_plugins.setEnabled(True)
             if dim == tr_dim:
                 self._load_plugins()
         else:
@@ -62,6 +66,12 @@ class TransformWidget(QtWidgets.QDialog):
             msg = ""
             if ret == -1: msg = "Error: No inputs generated."
             elif ret == -2: msg = "Error: No outputs generated."
+            elif ret == -3: msg = "Error: Invalid dimension."
+            elif ret == -4: msg = "Error: Invalid number of inputs."
+            elif ret == -5: msg = "Error: Invalid velocity values."
+            elif ret == -6: msg = "Error: No outputs allocated."
+            elif ret == -7: msg = "Error: No inputs allocated."
+            elif ret < 0: msg = f"Error: Unknown error code {ret}."
             QtWidgets.QApplication.restoreOverrideCursor()
             QtWidgets.QMessageBox.critical(self, "Error", msg)
             return
@@ -83,22 +93,27 @@ class TransformWidget(QtWidgets.QDialog):
             self.ui.vy.setValue(int(my))
             self.ui.vz.setValue(int(mz))
 
-        for i in range(min(4000, vu.spacetime_cuda_get_tr_num_inputs(self.spacetime))):
+        for i in range(min(MAX_PLUGINS, vu.spacetime_cuda_get_tr_num_inputs(self.spacetime))):
             input, _ = vu.spacetime_cuda_get_tr_input_plugin(self.spacetime, i)
             self.ui.InputList.addItem(input.decode('utf-8'))
             self.ui.InputList.item(i).setData(QtCore.Qt.UserRole, i)
-        if vu.spacetime_cuda_get_tr_input_plugin_idx(self.spacetime) >= 0:
-            self.ui.InputList.setCurrentRow(vu.spacetime_cuda_get_tr_input_plugin_idx(self.spacetime))
-            
-        for i in range(min(4000, vu.spacetime_cuda_get_tr_num_outputs(self.spacetime))):
+        input_plugin = vu.spacetime_cuda_get_tr_current_input_plugin(self.spacetime)
+        if input_plugin is not None:
+            self.ui.input_plugin.setText(input_plugin.decode('utf-8'))
+
+        for i in range(min(MAX_PLUGINS, vu.spacetime_cuda_get_tr_num_outputs(self.spacetime))):
             output, _ = vu.spacetime_cuda_get_tr_output_plugin(self.spacetime, i)
             self.ui.OutputList.addItem(output.decode('utf-8'))
             self.ui.OutputList.item(i).setData(QtCore.Qt.UserRole, i)
-        if vu.spacetime_cuda_get_tr_output_plugin_idx(self.spacetime) >= 0:
-            self.ui.OutputList.setCurrentRow(vu.spacetime_cuda_get_tr_output_plugin_idx(self.spacetime))
-
+        output_plugin = vu.spacetime_cuda_get_tr_current_output_plugin(self.spacetime)
+        if output_plugin is not None:
+            self.ui.output_plugin.setText(output_plugin.decode('utf-8'))
+        
         self.ui.inputLabel.setText(f"Input: ({vu.spacetime_cuda_get_tr_num_inputs(self.spacetime)})")
         self.ui.outputLabel.setText(f"Output: ({vu.spacetime_cuda_get_tr_num_outputs(self.spacetime)})")
+
+        self.update_labels(input_plugin, output_plugin)
+
         self.pulings_loaded = True
 
     def cancel(self):
@@ -111,14 +126,12 @@ class TransformWidget(QtWidgets.QDialog):
         sets them in the transform object, and closes the widget.
         """
         if vu.spacetime_cuda_is_tr_active(self.spacetime):
-            if not self.ui.InputList.currentItem():
+            if not vu.spacetime_cuda_get_tr_current_input_plugin(self.spacetime):
                 QtWidgets.QMessageBox.critical(self, "Error", "No input plugin selected.")
                 return
-            if not self.ui.OutputList.currentItem():
+            if not vu.spacetime_cuda_get_tr_current_output_plugin(self.spacetime):
                 QtWidgets.QMessageBox.critical(self, "Error", "No output plugin selected.")
                 return
-            vu.spacetime_cuda_set_tr_input_plugin(self.spacetime, self.ui.InputList.currentItem().data(QtCore.Qt.UserRole))
-            vu.spacetime_cuda_set_tr_output_plugin(self.spacetime, self.ui.OutputList.currentItem().data(QtCore.Qt.UserRole))
         self.close()
 
     def change_row_column(self):
@@ -129,13 +142,29 @@ class TransformWidget(QtWidgets.QDialog):
         input = None
         output = None
         if self.ui.InputList.currentItem():
-            input, _ = vu.spacetime_cuda_get_tr_input_plugin(self.spacetime, self.ui.InputList.currentItem().data(QtCore.Qt.UserRole))
-        if input:
-            input = input.decode('utf-8')
+            input = self.ui.InputList.currentItem().text()
         if self.ui.OutputList.currentItem():
-            output, _ = vu.spacetime_cuda_get_tr_output_plugin(self.spacetime, self.ui.OutputList.currentItem().data(QtCore.Qt.UserRole))
+            output = self.ui.OutputList.currentItem().text()
+
+        if input:
+            vu.spacetime_cuda_set_tr_input_plugin_by_string(self.spacetime, input.encode('utf-8'))
+            self.ui.input_plugin.setText(input)
+
         if output:
-            output = output.decode('utf-8')
+            vu.spacetime_cuda_set_tr_output_plugin_by_string(self.spacetime, output.encode('utf-8'))
+            self.ui.output_plugin.setText(output)
+
+        if input and output:
+            self.update_labels(input, output)
+
+    def update_labels(self, input, output):
+        """
+        Update the labels for the input and output plugins.
+        This method extracts the x, y, z components from the input and output plugin strings
+        and updates the corresponding labels in the UI.
+        :param input: The input plugin string.
+        :param output: The output plugin string.
+        """
 
         self.ui.label_x_input.setText("")
         self.ui.label_y_input.setText("")
@@ -143,93 +172,70 @@ class TransformWidget(QtWidgets.QDialog):
         self.ui.label_x_output.setText("")
         self.ui.label_y_output.setText("")
         self.ui.label_z_output.setText("")
-        self.ui.label_x_and.setText("")
-        self.ui.label_y_and.setText("")
-        self.ui.label_z_and.setText("")
-        self.ui.label_x_or.setText("")
-        self.ui.label_y_or.setText("")
-        self.ui.label_z_or.setText("")
-        self.ui.label_x_xor.setText("")
-        self.ui.label_y_xor.setText("")
-        self.ui.label_z_xor.setText("")
 
-        if input and output:
-            input_x = utils.plugin_extract(input, 1)
-            input_y = utils.plugin_extract(input, 2)
-            input_z = utils.plugin_extract(input, 3)
-            output_x = utils.plugin_extract(output, 1)
-            output_y = utils.plugin_extract(output, 2)
-            output_z = utils.plugin_extract(output, 3)
-
-            plugin_x_and = utils.plugin_and(input_x, output_x)
-            plugin_y_and = utils.plugin_and(input_y, output_y) if self.dim > 1 else ""
-            plugin_z_and = utils.plugin_and(input_z, output_z) if self.dim > 2 else ""
-            plugin_x_or = utils.plugin_or(input_x, output_x)
-            plugin_y_or = utils.plugin_or(input_y, output_y) if self.dim >  1 else ""
-            plugin_z_or = utils.plugin_or(input_z, output_z) if self.dim > 2 else ""
-            plugin_x_xor = utils.plugin_xor(input_x, output_x)
-            plugin_y_xor = utils.plugin_xor(input_y, output_y) if self.dim > 1 else ""
-            plugin_z_xor = utils.plugin_xor(input_z, output_z) if self.dim > 2 else ""  
-
-            plugin_x_and = f'{plugin_x_and} - {utils.num_ones(plugin_x_and)}'
-            plugin_y_and = f'{plugin_y_and} - {utils.num_ones(plugin_y_and)}' if self.dim > 1 else ""
-            plugin_z_and = f'{plugin_z_and} - {utils.num_ones(plugin_z_and)}' if self.dim > 2 else ""
-            plugin_x_or = f'{plugin_x_or} - {utils.num_ones(plugin_x_or)}'
-            plugin_y_or = f'{plugin_y_or} - {utils.num_ones(plugin_y_or)}' if self.dim > 1 else ""
-            plugin_z_or = f'{plugin_z_or} - {utils.num_ones(plugin_z_or)}' if self.dim > 2 else ""  
-            plugin_x_xor = f'{plugin_x_xor} - {utils.num_ones(plugin_x_xor)}'
-            plugin_y_xor = f'{plugin_y_xor} - {utils.num_ones(plugin_y_xor)}' if self.dim > 1 else ""
-            plugin_z_xor = f'{plugin_z_xor} - {utils.num_ones   (plugin_z_xor)}' if self.dim > 2 else ""
-
+        if input:
+            input_x  = utils.plugin_extract(input,  1)
+            input_y  = utils.plugin_extract(input,  2)
+            input_z  = utils.plugin_extract(input,  3)
             self.ui.label_x_input.setText(input_x)
             if self.dim > 1: self.ui.label_y_input.setText(input_y)
             if self.dim > 2: self.ui.label_z_input.setText(input_z)
-            
+
+        if output:
+            output_x = utils.plugin_extract(output, 1)
+            output_y = utils.plugin_extract(output, 2)
+            output_z = utils.plugin_extract(output, 3)
             self.ui.label_x_output.setText(output_x)
             if self.dim > 1: self.ui.label_y_output.setText(output_y)
             if self.dim > 2: self.ui.label_z_output.setText(output_z)
 
-            self.ui.label_x_and.setText(plugin_x_and)
-            if self.dim > 1: self.ui.label_y_and.setText(plugin_y_and)
-            if self.dim > 2: self.ui.label_z_and.setText(plugin_z_and)
+    def set_plugins(self):
+        """
+        Check and set the plugins based on the input and output plugin strings.
+        """
+        if not vu.spacetime_cuda_is_tr_active(self.spacetime):
+            QtWidgets.QMessageBox.critical(self, "Error", "Transformation is not active.")
+            return
+        input_plugin = self.ui.input_plugin.text()
+        output_plugin = self.ui.output_plugin.text()
+        if len(input_plugin) != self.ui.num.value():
+            QtWidgets.QMessageBox.critical(self, "Error", f"Input plugin length {len(input_plugin)} does not match num {self.ui.num.value()}.")
+            return
+        if len(output_plugin) != self.ui.num.value():
+            QtWidgets.QMessageBox.critical(self, "Error", f"Output plugin length {len(output_plugin)} does not match num {self.ui.num.value()}.")
+            return
+        if not utils.plugin_check_complete(output_plugin, self.dim):
+            QtWidgets.QMessageBox.critical(self, "Error", f"Output plugin {output_plugin} is not valid.")
+            return
 
-            self.ui.label_x_or.setText(plugin_x_or)
-            if self.dim > 1: self.ui.label_y_or.setText(plugin_y_or)
-            if self.dim > 2: self.ui.label_z_or.setText(plugin_z_or)
+        if not vu.spacetime_cuda_set_tr_input_plugin_by_string(self.spacetime, input_plugin.encode('utf-8')):
+            QtWidgets.QMessageBox.critical(self, "Error", f"Input plugin {input_plugin} is not valid.")
+            return
+        
+        if not vu.spacetime_cuda_set_tr_output_plugin_by_string(self.spacetime, output_plugin.encode('utf-8')):
+            QtWidgets.QMessageBox.critical(self, "Error", f"Output plugin {output_plugin} is not valid.")
+            return
 
-            self.ui.label_x_xor.setText(plugin_x_xor)
-            if self.dim > 1: self.ui.label_y_xor.setText(plugin_y_xor)
-            if self.dim > 2: self.ui.label_z_xor.setText(plugin_z_xor)
-
+        self.update_labels(input_plugin, output_plugin)
 
     def activate(self, value):
         """
         Activate or deactivate the widget based on the value.
         :param value: The value to set the activation state.
         """
+        self.ui.num.setEnabled(value)
+        self.ui.vx.setEnabled(value)
+        if self.dim > 1: self.ui.vy.setEnabled(value)
+        if self.dim > 2: self.ui.vz.setEnabled(value)
+        
+        self.ui.Compute.setEnabled(value)
+        self.ui.InputList.setEnabled(value)
+        self.ui.OutputList.setEnabled(value) 
+        self.ui.input_plugin.setEnabled(value)
+        self.ui.output_plugin.setEnabled(value)
+        self.ui.set_plugins.setEnabled(value)
+        vu.spacetime_cuda_set_tr_active(self.spacetime, int(value))
         if value:
-            self.ui.num.setEnabled(True)
-            self.ui.vx.setEnabled(True)
-            if self.dim > 1:
-                self.ui.vy.setEnabled(True)
-            if self.dim > 2:
-                self.ui.vz.setEnabled(True)
-            self.ui.Compute.setEnabled(True)
-            self.ui.InputList.setEnabled(True)
-            self.ui.OutputList.setEnabled(True) 
-            vu.spacetime_cuda_set_tr_active(self.spacetime, 1)
-            tr_dim, _, _, _, _, active = vu.spacetime_cuda_get_tr_params(self.spacetime)
+            tr_dim, _, _, _, _, _ = vu.spacetime_cuda_get_tr_params(self.spacetime)
             if self.dim == tr_dim:
                 self._load_plugins()
-        else:
-            self.ui.num.setEnabled(False)
-            self.ui.vx.setEnabled(False)
-            if self.dim > 1:
-                self.ui.vy.setEnabled(False)
-            if self.dim > 2:
-                self.ui.vz.setEnabled(False)
-            self.ui.Compute.setEnabled(False)
-            self.ui.InputList.setEnabled(False)
-            self.ui.OutputList.setEnabled(False)
-            vu.spacetime_cuda_set_tr_active(self.spacetime, 0)
-
