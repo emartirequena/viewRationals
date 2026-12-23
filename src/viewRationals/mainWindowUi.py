@@ -121,7 +121,7 @@ class MainWindowUI:
         mw.mainMenu = QtWidgets.QMenu('Main')
         mw.actionExit = QtWidgets.QAction('Exit', mw)
         mw.actionExit.setShortcut('Esc')
-        mw.actionExit.triggered.connect(mw.close)
+        mw.actionExit.triggered.connect(mw.closeWindow)
         mw.mainMenu.addAction(mw.actionExit)
         mw.menu.addMenu(mw.mainMenu)
 
@@ -291,7 +291,7 @@ class MainWindowUI:
 
         mw.menuTransform = QtWidgets.QMenu('Transform')
         mw.actionTransform = QtWidgets.QAction('Transform', mw.centralWidget())
-        mw.actionTransform.setShortcut('Crtl+T')
+        mw.actionTransform.setShortcut('Ctrl+T')
         mw.actionTransform.setShortcutContext(QtCore.Qt.ApplicationShortcut)
         mw.actionTransform.triggered.connect(mw.applyTransform)
         mw.menuTransform.addAction(mw.actionTransform)

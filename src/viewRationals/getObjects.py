@@ -8,7 +8,6 @@ c = 0.5
 
 def _get_next_number_dir(dim, cell):
     next_digits = cell['next_digits']
-    print(f'next_digits: {next_digits}')
     if dim == 1:
         v1 = np.array([ 1,  0,  0]) * next_digits[0]
         v2 = np.array([-1,  0,  0]) * next_digits[1]
@@ -29,34 +28,7 @@ def _get_next_number_dir(dim, cell):
         v7 = np.array([ 1, -1, -1]) * next_digits[6]
         v8 = np.array([-1, -1, -1]) * next_digits[7]
         v = (v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8) / 8.0
-    return v * cell['count']
-
-def _num_intersect_rationals(rationals, cell_rationals):
-    """
-    Count the number of rationals that intersect with the cell's rationals.
-
-    Parameters:
-    - rationals: The list of rational numbers to check.
-    - cell_rationals: The list of rational numbers in the cell.
-
-    Returns:
-    - The count of intersecting rationals.
-    """
-    if not rationals:
-        return 0
-    if not cell_rationals:
-        return 0
-    count = 0
-    for i in range(len(rationals)):
-        has_intersection = False
-        for j in range(len(cell_rationals)):
-            if rationals[i] == cell_rationals[j]:
-                has_intersection = True
-                count += 1
-                break
-        if has_intersection:
-            continue
-    return count
+    return v * np.array([-1, 1, -1]) * cell['count']
 
 def get_objects(view_cells: list[dict], total_paths, number, dim, accumulate, config, ccolor, 
                 view_objects, view_time, view_next_number, max_time, ptime, max_spaces_time):
@@ -145,7 +117,7 @@ def get_objects(view_cells: list[dict], total_paths, number, dim, accumulate, co
         for cell in view_cells:
             if max_time == 0.0:
                 continue
-            alpha = float(cell.time) / float(max_spaces_time)
+            alpha = float(cell['time']) / float(max_spaces_time)
             rad = math.pow(alpha / rad_factor, rad_pow)
             if rad == 0:
                 continue
@@ -194,13 +166,13 @@ def get_objects(view_cells: list[dict], total_paths, number, dim, accumulate, co
             mod_dir = k
 
             pos = cell['pos']
-            base = vec3(pos[0], pos[1], pos[2])
+            base = vec3(-pos[0], pos[1], -pos[2])
             dir_len = 5.0 * length_factor
             if dim == 1:
-                base = vec3(pos[0], 0.0, -1.0)
+                base = vec3(-pos[0], 0.0, -1.0)
                 dir_len = 3.0 * length_factor
             elif dim == 2:
-                base = vec3(pos[0], 0, pos[1])
+                base = vec3(-pos[0], 0, -pos[1])
 
             color = vec3(0.6, 0.8, 1.0)
             color = vec3(*_convert_color(config.get('next_pos_color')))
