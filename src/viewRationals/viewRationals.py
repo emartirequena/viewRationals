@@ -151,6 +151,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.showMaximized()
         settings.display['background_color'] = vec3(*_convert_color(config.get('background_color')))
 
+    def closeWindow(self):
+        answer = QtWidgets.QMessageBox.question(
+            self,
+            'Confirm exit',
+            'Are you sure you want to exit the application?',
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No,
+        )
+        if answer == QtWidgets.QMessageBox.Yes:
+            self.close()
+
     def loadConfigColors(self):
         self.color = ColorLine()
         colors = self.config.get('colors')
